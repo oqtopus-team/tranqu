@@ -10,7 +10,7 @@ Install the following tools before starting development.
 
 | Tool                                        | Version | Description                        |
 | ------------------------------------------- | ------- | ---------------------------------- |
-| [Python](https://www.python.org/downloads/) | >=3.10  | Python programming language        |
+| [Python](https://www.python.org/downloads/) | >=3.11  | Python programming language        |
 | [uv](https://docs.astral.sh/uv/)            | >=0.10  | Python package and project manager |
 
 Clone the repository:
