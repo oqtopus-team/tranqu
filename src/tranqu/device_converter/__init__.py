@@ -6,7 +6,7 @@ from .device_converter_manager import (
     DeviceConverterNotFoundError,
 )
 from .oqtopus_to_ouqu_tp_device_converter import OqtopusToOuquTpDeviceConverter
-from .oqtopus_to_qiskit_device_converter import OqtoqusToQiskitDeviceConverter
+from .oqtopus_to_qiskit_device_converter import OqtopusToQiskitDeviceConverter
 from .pass_through_device_converter import PassThroughDeviceConverter
 from .qiskit_device import QiskitDevice
 from .qiskit_to_ouqu_tp_device_converter import QiskitToOuquTpDeviceConverter
@@ -19,7 +19,7 @@ __all__ = [
     "DeviceConverterManager",
     "DeviceConverterNotFoundError",
     "OqtopusToOuquTpDeviceConverter",
-    "OqtoqusToQiskitDeviceConverter",
+    "OqtopusToQiskitDeviceConverter",
     "PassThroughDeviceConverter",
     "QiskitDevice",
     "QiskitToOuquTpDeviceConverter",

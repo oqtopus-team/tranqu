@@ -43,7 +43,7 @@ _ONE_QUBIT = 1
 _TWO_QUBITS = 2
 
 
-class OqtoqusToQiskitDeviceConverter(DeviceConverter):
+class OqtopusToQiskitDeviceConverter(DeviceConverter):
     """Device converter for converting from Oqtopus to Qiskit format."""
 
     def convert(self, device: Any) -> BackendV2:  # ruff: ignore[any-type]

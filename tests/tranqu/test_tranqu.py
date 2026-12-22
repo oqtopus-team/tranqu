@@ -11,7 +11,7 @@ from qiskit_ibm_runtime.fake_provider import FakeSantiagoV2
 
 from tranqu import Tranqu, __version__
 from tranqu.device_converter import (
-    OqtoqusToQiskitDeviceConverter,
+    OqtopusToQiskitDeviceConverter,
     QiskitToOuquTpDeviceConverter,
 )
 from tranqu.program_converter import (
@@ -246,7 +246,7 @@ c[1] = measure q[1];
         tranqu._device_converter_manager._converters.clear()  # ruff: ignore[private-member-access]
         tranqu.register_device_type("oqtopus", dict)
         tranqu.register_device_converter(
-            "oqtopus", "qiskit", OqtoqusToQiskitDeviceConverter()
+            "oqtopus", "qiskit", OqtopusToQiskitDeviceConverter()
         )
         tranqu.register_device_converter(
             "qiskit", "ouqu-tp", QiskitToOuquTpDeviceConverter()

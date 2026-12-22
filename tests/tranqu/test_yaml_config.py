@@ -8,6 +8,7 @@ import yaml  # type: ignore[import]
 from tranqu.device_converter.device_converter import DeviceConverter
 from tranqu.program_converter.program_converter import ProgramConverter
 from tranqu.tranqu import Tranqu
+from tranqu.transpiler import Transpiler
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,17 +40,22 @@ class CustomDeviceConverter(DeviceConverter):
         return self.mode, self.options["levels"], device
 
 
-class CustomTranspiler:
+class CustomTranspiler(Transpiler):
     def __init__(self, mode: str, options: dict[str, Any]) -> None:
+        super().__init__(program_lib="custom")
         self.mode = mode
         self.options = options
 
-    def transpile(self, program: Any) -> Any:
+    def transpile(self, program: Any) -> Any:  # type: ignore[override]
         return self.mode, self.options["levels"], program
 
 
-class TranspilerWithoutArgs:
-    program_lib = "metadata-only"
+class TranspilerWithoutArgs(Transpiler):
+    def __init__(self) -> None:
+        super().__init__(program_lib="metadata-only")
+
+    def transpile(self, program: Any) -> Any:  # type: ignore[override]
+        return program
 
 
 def _write_yaml(path: Path, data: object) -> None:
@@ -152,7 +158,7 @@ def test_saved_device_converter_format(tmp_path: Path) -> None:
     assert converters[0] == {
         "from": "oqtopus",
         "to": "qiskit",
-        "class": ("tranqu.device_converter.OqtoqusToQiskitDeviceConverter"),
+        "class": ("tranqu.device_converter.OqtopusToQiskitDeviceConverter"),
     }
 
 
@@ -887,3 +893,131 @@ def test_explicit_empty_args_disable_inference(tmp_path: Path) -> None:
     loaded = Tranqu(config_path=config_path)
     loaded.save(config_path=config_path)
     assert _read_yaml(config_path) == saved
+
+
+INSTANTIATED: list[str] = []
+
+
+class NotAComponent:
+    def __init__(self) -> None:
+        INSTANTIATED.append(type(self).__name__)
+
+
+def _config_with_class(section: str, class_path: str, args: dict[str, Any]) -> dict:
+    if section == "transpilers":
+        return {section: {"x": {"class": class_path, "args": args}}}
+    return {section: [{"from": "a", "to": "b", "class": class_path, "args": args}]}
+
+
+@pytest.mark.parametrize(
+    ("section", "base_name"),
+    [
+        ("transpilers", "Transpiler"),
+        ("program_converters", "ProgramConverter"),
+        ("device_converters", "DeviceConverter"),
+    ],
+)
+def test_load_does_not_call_non_class_callable(
+    tmp_path: Path,
+    section: str,
+    base_name: str,
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    created = tmp_path / "created_by_yaml"
+    _write_yaml(
+        config_path,
+        _config_with_class(section, "os.makedirs", {"name": str(created)}),
+    )
+
+    with pytest.raises(TypeError, match=f"is not a subclass of {base_name}"):
+        Tranqu(config_path=config_path)
+
+    assert not created.exists()
+
+
+@pytest.mark.parametrize(
+    "section",
+    ["transpilers", "program_converters", "device_converters"],
+)
+def test_load_rejects_wrong_class_before_instantiation(
+    tmp_path: Path,
+    section: str,
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    INSTANTIATED.clear()
+    _write_yaml(
+        config_path,
+        _config_with_class(section, f"{__name__}.NotAComponent", {}),
+    )
+
+    with pytest.raises(TypeError, match="is not a subclass of"):
+        Tranqu(config_path=config_path)
+
+    assert INSTANTIATED == []
+
+
+def test_load_rejects_non_transpiler_class(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    _write_yaml(
+        config_path,
+        _config_with_class("transpilers", "collections.OrderedDict", {}),
+    )
+
+    with pytest.raises(TypeError, match="class must create a Transpiler"):
+        Tranqu(config_path=config_path)
+
+
+@pytest.mark.parametrize(
+    ("registration", "libs", "instance"),
+    [
+        ("transpiler", ("custom",), TranspilerWithoutArgs()),
+        ("program_converter", ("foo", "bar"), ProgramConverterWithArgs("foo")),
+        (
+            "device_converter",
+            ("foo", "bar"),
+            CustomDeviceConverter("fast", {"levels": []}),
+        ),
+    ],
+)
+def test_register_rejects_args_that_are_not_yaml_serializable(
+    registration: str,
+    libs: tuple[str, ...],
+    instance: object,
+) -> None:
+    tranqu = Tranqu()
+    register = getattr(tranqu, f"register_{registration}")
+
+    with pytest.raises(TypeError, match="args must be YAML-serializable"):
+        register(*libs, instance, args={"value": object()})
+
+
+def test_save_failure_preserves_existing_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    Tranqu().save(config_path=config_path)
+    before = config_path.read_text(encoding="utf-8")
+
+    def failing_safe_dump(*_args: Any, **_kwargs: Any) -> str:
+        msg = "cannot represent an object"
+        raise yaml.YAMLError(msg)
+
+    monkeypatch.setattr("tranqu.tranqu.yaml.safe_dump", failing_safe_dump)
+
+    with pytest.raises(yaml.YAMLError):
+        Tranqu().save(config_path=config_path)
+
+    assert config_path.read_text(encoding="utf-8") == before
+    assert [p.name for p in tmp_path.iterdir()] == ["config.yaml"]
+
+
+def test_save_leaves_no_temporary_file_and_keeps_file_mode(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    Tranqu().save(config_path=config_path)
+    config_path.chmod(0o640)
+
+    Tranqu().save(config_path=config_path)
+
+    assert [p.name for p in tmp_path.iterdir()] == ["config.yaml"]
+    assert config_path.stat().st_mode & 0o777 == 0o640

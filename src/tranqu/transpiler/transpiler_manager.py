@@ -1,6 +1,6 @@
-from typing import Any
-
 from tranqu.tranqu_error import TranquError
+
+from .transpiler import Transpiler
 
 
 class TranspilerError(TranquError):
@@ -27,7 +27,7 @@ class TranspilerManager:
     """
 
     def __init__(self) -> None:
-        self._transpilers: dict[str, Any] = {}
+        self._transpilers: dict[str, Transpiler] = {}
         self._default_transpiler_lib: str | None = None
 
     def register_default_transpiler_lib(
@@ -70,7 +70,7 @@ class TranspilerManager:
     def register_transpiler(
         self,
         transpiler_lib: str,
-        transpiler: Any,  # ruff: ignore[any-type]
+        transpiler: Transpiler,
         *,
         allow_override: bool = False,
     ) -> None:
@@ -78,7 +78,7 @@ class TranspilerManager:
 
         Args:
             transpiler_lib (str): The name of the transpiler library to register.
-            transpiler (Any): An instance of the Transpiler to register.
+            transpiler (Transpiler): An instance of the Transpiler to register.
             allow_override (bool): When False, prevents overwriting existing
               registrations. Defaults to False.
 
@@ -96,14 +96,14 @@ class TranspilerManager:
     def fetch_transpiler(
         self,
         transpiler_lib: str,
-    ) -> Any:  # ruff: ignore[any-type]
+    ) -> Transpiler:
         """Fetch a registered transpiler by its library name.
 
         Args:
             transpiler_lib: The name of the transpiler library to fetch.
 
         Returns:
-            Any: An instance of the requested transpiler.
+            Transpiler: An instance of the requested transpiler.
 
         Raises:
             TranspilerNotFoundError: If no transpiler with the given name is found.
