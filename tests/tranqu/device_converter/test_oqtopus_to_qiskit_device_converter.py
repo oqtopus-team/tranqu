@@ -3,16 +3,16 @@ from typing import Any
 import pytest
 from qiskit.providers import BackendV2  # type: ignore[import-untyped]
 
-from tranqu.device_converter import DeviceConverterError, OqtoqusToQiskitDeviceConverter
+from tranqu.device_converter import DeviceConverterError, OqtopusToQiskitDeviceConverter
 from tranqu.device_converter.oqtopus_to_qiskit_device_converter import (
     LEGACY_BASIS_GATES,
     LEGACY_SUPPORTED_INSTRUCTIONS,
 )
 
 
-class TestOqtoqusToQiskitDeviceConverter:
+class TestOqtopusToQiskitDeviceConverter:
     def setup_method(self):
-        self.converter = OqtoqusToQiskitDeviceConverter()
+        self.converter = OqtopusToQiskitDeviceConverter()
 
     def test_convert_valid_device(self):
         oqtopus_device = {
@@ -149,7 +149,7 @@ def make_device(**extra: Any) -> dict:
 
 class TestGateSetsFromDeviceInfo:
     def setup_method(self):
-        self.converter = OqtoqusToQiskitDeviceConverter()
+        self.converter = OqtopusToQiskitDeviceConverter()
 
     def convert_target(self, device: dict):
         return self.converter.convert(device).target

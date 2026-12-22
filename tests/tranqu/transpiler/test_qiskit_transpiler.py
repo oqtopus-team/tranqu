@@ -14,7 +14,7 @@ from qiskit.transpiler import InstructionProperties, Target, TranspilerError
 from qiskit_ibm_runtime.fake_provider import FakeSantiagoV2
 
 from tranqu import Tranqu, TranspileResult
-from tranqu.device_converter import OqtoqusToQiskitDeviceConverter
+from tranqu.device_converter import OqtopusToQiskitDeviceConverter
 from tranqu.transpiler import UnknownBasisGateError, build_target_with_basis_gates
 
 
@@ -629,7 +629,7 @@ class TestBasisGatesWithDevice:
         assert two_qubit_gate_qargs(result) == {(0, 1)}
 
     def test_device_properties_are_kept(self):
-        device = OqtoqusToQiskitDeviceConverter().convert(make_oqtopus_device())
+        device = OqtopusToQiskitDeviceConverter().convert(make_oqtopus_device())
 
         target = build_target_with_basis_gates(device.target, ["sx", "rz", "cx", "ecr"])
 
@@ -648,14 +648,14 @@ class TestBasisGatesWithDevice:
         assert "if_else" in target.operation_names
 
     def test_added_two_qubit_gate_is_on_device_couplings(self):
-        device = OqtoqusToQiskitDeviceConverter().convert(make_oqtopus_device())
+        device = OqtopusToQiskitDeviceConverter().convert(make_oqtopus_device())
 
         target = build_target_with_basis_gates(device.target, ["cz"])
 
         assert set(target.qargs_for_operation_name("cz")) == {(0, 1)}
 
     def test_added_one_qubit_gate_is_on_every_qubit(self, tranqu: Tranqu):
-        device = OqtoqusToQiskitDeviceConverter().convert(make_oqtopus_device())
+        device = OqtopusToQiskitDeviceConverter().convert(make_oqtopus_device())
 
         target = build_target_with_basis_gates(device.target, ["h", "y", "cx"])
 
@@ -674,7 +674,7 @@ class TestBasisGatesWithDevice:
         assert "h" in result.transpiled_program.count_ops()
 
     def test_wider_gate_is_added_as_global_instruction(self):
-        device = OqtoqusToQiskitDeviceConverter().convert(make_oqtopus_device())
+        device = OqtopusToQiskitDeviceConverter().convert(make_oqtopus_device())
 
         target = build_target_with_basis_gates(device.target, ["ccx"])
 

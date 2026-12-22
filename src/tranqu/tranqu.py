@@ -78,6 +78,9 @@ from __future__ import annotations
 
 import copy
 import importlib
+import inspect
+import shutil
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -89,7 +92,7 @@ from .device_converter import (
     DeviceConverter,
     DeviceConverterManager,
     OqtopusToOuquTpDeviceConverter,
-    OqtoqusToQiskitDeviceConverter,
+    OqtopusToQiskitDeviceConverter,
     QiskitToOuquTpDeviceConverter,
     QiskitToTketDeviceConverter,
 )
@@ -109,6 +112,7 @@ from .transpiler import (
     OuquTpTranspiler,
     QiskitTranspiler,
     TketTranspiler,
+    Transpiler,
     TranspilerManager,
 )
 from .transpiler_dispatcher import TranspilerDispatcher
@@ -212,7 +216,7 @@ class Tranqu:
     def register_transpiler(
         self,
         transpiler_lib: str,
-        transpiler: Any,  # ruff: ignore[any-type]
+        transpiler: Transpiler,
         *,
         allow_override: bool = False,
         args: dict[str, Any] | None = None,
@@ -223,7 +227,8 @@ class Tranqu:
 
         Args:
             transpiler_lib (str): The name of the transpiler library.
-            transpiler (Any): The transpiler to be registered.
+            transpiler (Transpiler): The transpiler to be registered
+                (subclass of Transpiler).
             allow_override (bool): When True, allows overwriting of existing transpilers
             args (dict[str, Any] | None): YAML-serializable constructor keyword
                 arguments for recreating the instance. Must match its construction.
@@ -458,7 +463,7 @@ class Tranqu:
         self.register_device_converter(
             "oqtopus",
             "qiskit",
-            OqtoqusToQiskitDeviceConverter(),
+            OqtopusToQiskitDeviceConverter(),
         )
         self.register_device_converter(
             "oqtopus",
@@ -547,7 +552,17 @@ class Tranqu:
         self._config_log = other._config_log
 
     def load(self, *, config_path: str | Path) -> None:
-        """Load configuration from a YAML file."""
+        """Load configuration from a YAML file.
+
+        All existing registrations, including the built-in ones, are replaced by
+        the contents of the file. If loading fails, the registrations are kept.
+        Load only trusted files: the modules named in the file are imported.
+        See "Saving and Loading Configuration" in the documentation for the format.
+
+        Args:
+            config_path (str | Path): The path of the YAML file.
+
+        """
         config = self._read_yaml(config_path)
 
         candidate = Tranqu()
@@ -618,7 +633,15 @@ class Tranqu:
         return config
 
     def save(self, *, config_path: str | Path) -> None:
-        """Save all registered objects, including built-ins, to a YAML file."""
+        """Save all registered objects, including built-ins, to a YAML file.
+
+        The file is replaced atomically, so an existing file is left unchanged
+        if saving fails.
+
+        Args:
+            config_path (str | Path): The path of the YAML file.
+
+        """
         self._write_yaml(
             config_path,
             self._build_save_config(),
@@ -663,6 +686,7 @@ class Tranqu:
         args: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if args is not None:
+            Tranqu._ensure_yaml_serializable(args)
             return copy.deepcopy(args)
 
         program_lib = getattr(value, "program_lib", None)
@@ -670,6 +694,14 @@ class Tranqu:
             return {"program_lib": program_lib}
 
         return {}
+
+    @staticmethod
+    def _ensure_yaml_serializable(args: dict[str, Any]) -> None:
+        try:
+            yaml.safe_dump(args)
+        except yaml.YAMLError as e:
+            message = f"args must be YAML-serializable: {e}"
+            raise TypeError(message) from e
 
     @staticmethod
     def _read_yaml(path: str | Path) -> dict[str, Any]:
@@ -688,14 +720,25 @@ class Tranqu:
         if yaml is None:  # pragma: no cover
             message = "YAML support requires PyYAML (pip install pyyaml)."
             raise ModuleNotFoundError(message)
-        with Path(path).open("w", encoding="utf-8") as f:
-            yaml.safe_dump(  # type: ignore[union-attr]
-                data,
-                f,
-                sort_keys=False,
-                default_flow_style=False,
-                allow_unicode=True,
-            )
+        # Serialize first, then replace the file atomically, so that a failure
+        # never leaves an empty or partially written file behind.
+        text = yaml.safe_dump(  # type: ignore[union-attr]
+            data,
+            sort_keys=False,
+            default_flow_style=False,
+            allow_unicode=True,
+        )
+        target = Path(path)
+        temp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            with temp.open("x", encoding="utf-8") as f:
+                f.write(text)
+            if target.exists():
+                shutil.copymode(target, temp)
+            temp.replace(target)
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
 
     @staticmethod
     def _require_str(value: object, name: str) -> str:
@@ -724,11 +767,23 @@ class Tranqu:
         mod = importlib.import_module(mod_name)
         return getattr(mod, sym)
 
-    def _instantiate_class_spec(self, spec: dict[str, object]) -> Any:  # ruff: ignore[any-type]
+    def _instantiate_class_spec(
+        self,
+        spec: dict[str, object],
+        base_class: type,
+    ) -> Any:  # ruff: ignore[any-type]
         class_path = self._require_str(spec.get("class"), "class")
         args = self._require_dict(spec.get("args", {}), "args")
 
         cls = self._import_symbol(class_path)
+        # Check before instantiation, so that the YAML file cannot call
+        # an arbitrary callable.
+        if not inspect.isclass(cls) or not issubclass(cls, base_class):
+            message = (
+                f"class must create a {base_class.__name__}: "
+                f"'{class_path}' is not a subclass of {base_class.__name__}."
+            )
+            raise TypeError(message)
         return cls(**args)
 
     def _resolve_type_spec(self, spec: object) -> type:
@@ -745,7 +800,7 @@ class Tranqu:
         for lib, raw_spec in items.items():
             self._require_str(lib, "transpilers key")
             spec = self._require_dict(raw_spec, f"transpilers.{lib}")
-            transpiler = self._instantiate_class_spec(spec)
+            transpiler = self._instantiate_class_spec(spec, Transpiler)
 
             self.register_transpiler(
                 lib,
@@ -785,11 +840,7 @@ class Tranqu:
             spec = self._require_dict(item, f"each {name} item")
             src = self._require_str(spec.get("from"), f"{section}[].from")
             dst = self._require_str(spec.get("to"), f"{section}[].to")
-            converter = self._instantiate_class_spec(spec)
-
-            if not isinstance(converter, converter_type):
-                message = f"class must create a {converter_type.__name__}"
-                raise TypeError(message)
+            converter = self._instantiate_class_spec(spec, converter_type)
 
             register(
                 src,
