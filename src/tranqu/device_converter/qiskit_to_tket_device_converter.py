@@ -94,7 +94,7 @@ class QiskitToTketDeviceConverter(DeviceConverter):
                 self,
                 circuits: Sequence[Circuit],
                 n_shots: int | Sequence[int] | None = None,
-                valid_check: bool = True,  # ruff: ignore[boolean-type-hint-positional-argument, boolean-default-value-positional-argument]
+                valid_check: bool = True,  # ruff: ignore[boolean-annotated-positional-parameter, boolean-positional-parameter-default]
                 **kwargs: Any,  # ruff: ignore[any-type]
             ) -> NoReturn:
                 _ = (self, circuits, n_shots, valid_check, kwargs)

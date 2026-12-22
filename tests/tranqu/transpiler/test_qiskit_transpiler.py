@@ -1,6 +1,8 @@
 # mypy: disable-error-code="import-untyped"
 
+import copy
 import math
+import warnings
 
 import pytest
 from pytket import Circuit  # type: ignore[attr-defined]
@@ -12,6 +14,8 @@ from qiskit.transpiler import InstructionProperties, Target, TranspilerError
 from qiskit_ibm_runtime.fake_provider import FakeSantiagoV2
 
 from tranqu import Tranqu, TranspileResult
+from tranqu.device_converter import OqtoqusToQiskitDeviceConverter
+from tranqu.transpiler import UnknownBasisGateError, build_target_with_basis_gates
 
 
 @pytest.fixture
@@ -552,3 +556,152 @@ h q;
             for i in range(custom_dt_result.transpiled_program.num_qubits)
         )
         assert default_duration == custom_duration * 2
+
+
+def make_oqtopus_device() -> dict:
+    """Return a 3-qubit OQTOPUS device with the only coupling (0, 1).
+
+    Returns:
+        dict: The device information.
+    """
+    return {
+        "device_id": "test_device",
+        "qubits": [
+            {
+                "id": qubit_id,
+                "fidelity": 0.99,
+                "meas_error": {"prob_meas1_prep0": 0.01, "prob_meas0_prep1": 0.03},
+                "gate_duration": {"x": 24, "sx": 16, "rz": 0},
+            }
+            for qubit_id in range(3)
+        ],
+        "couplings": [
+            {
+                "control": 0,
+                "target": 1,
+                "fidelity": 0.9,
+                "gate_duration": {"cx": 160},
+            },
+        ],
+        "basis_gates": ["x", "sx", "rz", "cx"],
+        "supported_instructions": ["measure", "delay", "if_else"],
+    }
+
+
+def two_qubit_gate_qargs(result: TranspileResult) -> set[tuple[int, ...]]:
+    """Return the physical qubits of the two-qubit gates in the transpiled program.
+
+    Returns:
+        set[tuple[int, ...]]: The qubit indices of each two-qubit gate.
+    """
+    circuit = result.transpiled_program
+    return {
+        tuple(circuit.find_bit(qubit).index for qubit in inst.qubits)
+        for inst in circuit.data
+        if inst.operation.num_qubits == 2
+    }
+
+
+class TestBasisGatesWithDevice:
+    @staticmethod
+    def bell_circuit() -> QuantumCircuit:
+        circuit = QuantumCircuit(2, 2)
+        circuit.h(0)
+        circuit.cx(1, 0)
+        circuit.measure([0, 1], [0, 1])
+        return circuit
+
+    def test_output_uses_only_requested_gates(self, tranqu: Tranqu):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            result = tranqu.transpile(
+                self.bell_circuit(),
+                program_lib="qiskit",
+                transpiler_lib="qiskit",
+                transpiler_options={"basis_gates": ["sx", "rz", "ecr"]},
+                device=make_oqtopus_device(),
+                device_lib="oqtopus",
+            )
+
+        op_names = set(result.transpiled_program.count_ops())
+        assert op_names <= {"sx", "rz", "ecr", "measure"}
+        assert "ecr" in op_names
+        assert two_qubit_gate_qargs(result) == {(0, 1)}
+
+    def test_device_properties_are_kept(self):
+        device = OqtoqusToQiskitDeviceConverter().convert(make_oqtopus_device())
+
+        target = build_target_with_basis_gates(device.target, ["sx", "rz", "cx", "ecr"])
+
+        # Gates the device has keep its properties.
+        assert target["sx"][0,].duration == pytest.approx(16e-9)
+        assert target["sx"][0,].error == pytest.approx(0.01)
+        assert target["cx"][0, 1].duration == pytest.approx(160e-9)
+        assert target["cx"][0, 1].error == pytest.approx(0.1)
+        # Gates the device does not have get no properties.
+        assert target["ecr"][0, 1] is None
+        # A gate the device has but the user did not request is not kept.
+        assert "x" not in target.operation_names
+        # Non-gate instructions of the device are kept.
+        assert target["measure"][0,].error == pytest.approx(0.02)
+        assert set(target.qargs_for_operation_name("delay")) == {(0,), (1,), (2,)}
+        assert "if_else" in target.operation_names
+
+    def test_added_two_qubit_gate_is_on_device_couplings(self):
+        device = OqtoqusToQiskitDeviceConverter().convert(make_oqtopus_device())
+
+        target = build_target_with_basis_gates(device.target, ["cz"])
+
+        assert set(target.qargs_for_operation_name("cz")) == {(0, 1)}
+
+    def test_added_one_qubit_gate_is_on_every_qubit(self, tranqu: Tranqu):
+        device = OqtoqusToQiskitDeviceConverter().convert(make_oqtopus_device())
+
+        target = build_target_with_basis_gates(device.target, ["h", "y", "cx"])
+
+        for name in ["h", "y"]:
+            assert set(target.qargs_for_operation_name(name)) == {(0,), (1,), (2,)}
+            assert target[name][0,] is None
+
+        result = tranqu.transpile(
+            self.bell_circuit(),
+            program_lib="qiskit",
+            transpiler_lib="qiskit",
+            transpiler_options={"basis_gates": ["h", "cx"]},
+            device=make_oqtopus_device(),
+            device_lib="oqtopus",
+        )
+        assert "h" in result.transpiled_program.count_ops()
+
+    def test_wider_gate_is_added_as_global_instruction(self):
+        device = OqtoqusToQiskitDeviceConverter().convert(make_oqtopus_device())
+
+        target = build_target_with_basis_gates(device.target, ["ccx"])
+
+        assert target.qargs_for_operation_name("ccx") is None
+
+    def test_unknown_name_raises_error(self, tranqu: Tranqu):
+        with pytest.raises(UnknownBasisGateError):
+            tranqu.transpile(
+                self.bell_circuit(),
+                program_lib="qiskit",
+                transpiler_lib="qiskit",
+                transpiler_options={"basis_gates": ["sx", "rz", "unknown_gate"]},
+                device=make_oqtopus_device(),
+                device_lib="oqtopus",
+            )
+
+    def test_caller_options_are_not_modified(self, tranqu: Tranqu):
+        options = {"basis_gates": ["sx", "rz", "ecr"], "optimization_level": 1}
+        original = copy.deepcopy(options)
+
+        tranqu.transpile(
+            self.bell_circuit(),
+            program_lib="qiskit",
+            transpiler_lib="qiskit",
+            transpiler_options=options,
+            device=make_oqtopus_device(),
+            device_lib="oqtopus",
+        )
+
+        assert options == original

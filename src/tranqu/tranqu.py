@@ -145,7 +145,7 @@ class Tranqu:
         else:
             self.load(config_path=config_path)
 
-    def transpile(  # ruff: ignore[too-many-arguments]
+    def transpile(  # ruff: ignore[too-many-parameters]
         self,
         program: Any,  # ruff: ignore[any-type]
         program_lib: str | None = None,

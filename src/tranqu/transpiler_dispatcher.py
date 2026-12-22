@@ -74,7 +74,7 @@ class TranspilerDispatcher:
         self._program_type_manager = program_type_manager
         self._device_type_manager = device_type_manager
 
-    def dispatch(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
+    def dispatch(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
         self,
         program: Any,  # ruff: ignore[any-type]
         program_lib: str | None,

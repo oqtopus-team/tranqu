@@ -7,7 +7,7 @@ from .program_converter import ProgramConverter
 class QiskitToOpenqasm3ProgramConverter(ProgramConverter):
     """Converter for converting from Qiskit to OpenQASM3 format."""
 
-    def convert(self, program: QuantumCircuit) -> str:  # ruff: ignore[no-self-use]
+    def convert(self, program: QuantumCircuit) -> str:  # ruff: ignore[unused-self]
         """Convert a Qiskit quantum circuit to OpenQASM3 format.
 
         Args:
