@@ -10,7 +10,7 @@ class PassThroughDeviceConverter(DeviceConverter):
     when a converter is not needed during transpilation.
     """
 
-    def convert(self, device: Any) -> Any:  # ruff: ignore[any-type, no-self-use]
+    def convert(self, device: Any) -> Any:  # ruff: ignore[any-type, unused-self]
         """Return the input device as is.
 
         Args:

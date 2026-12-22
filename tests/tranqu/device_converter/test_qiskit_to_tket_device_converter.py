@@ -201,7 +201,7 @@ class MockQiskitBackend(BackendV2):
         self,
         circuit: Circuit,
         n_shots: int | None = None,
-        valid_check: bool = True,  # ruff: ignore[boolean-type-hint-positional-argument, boolean-default-value-positional-argument]
+        valid_check: bool = True,  # ruff: ignore[boolean-annotated-positional-parameter, boolean-positional-parameter-default]
         **kwargs: Any,
     ) -> ResultHandle:
         """Process a circuit (not used in this converter)."""
@@ -212,7 +212,7 @@ class MockQiskitBackend(BackendV2):
         self,
         circuits: Sequence[Circuit],
         n_shots: int | Sequence[int] | None = None,
-        valid_check: bool = True,  # ruff: ignore[boolean-type-hint-positional-argument, boolean-default-value-positional-argument]
+        valid_check: bool = True,  # ruff: ignore[boolean-annotated-positional-parameter, boolean-positional-parameter-default]
         **kwargs: Any,
     ) -> list[ResultHandle]:
         """Process multiple circuits (not used in this converter)."""

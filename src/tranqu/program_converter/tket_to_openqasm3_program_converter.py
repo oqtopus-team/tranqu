@@ -8,7 +8,7 @@ from .program_converter import ProgramConverter
 class TketToOpenqasm3ProgramConverter(ProgramConverter):
     """Converter that transforms Tket format quantum circuits to OpenQASM3 format."""
 
-    def convert(self, program: Circuit) -> str:  # ruff: ignore[no-self-use]
+    def convert(self, program: Circuit) -> str:  # ruff: ignore[unused-self]
         """Convert a Tket format quantum circuit to OpenQASM 3 format.
 
         Args:

@@ -10,7 +10,7 @@ class PassThroughProgramConverter(ProgramConverter):
     when a converter is not needed during transpilation.
     """
 
-    def convert(self, program: Any) -> Any:  # ruff: ignore[any-type, no-self-use]
+    def convert(self, program: Any) -> Any:  # ruff: ignore[any-type, unused-self]
         """Return the input program as is.
 
         Args:

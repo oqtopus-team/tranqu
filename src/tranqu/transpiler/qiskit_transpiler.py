@@ -4,6 +4,7 @@ from qiskit.providers.backend import BackendV2  # type: ignore[import-untyped]
 
 from tranqu.transpile_result import TranspileResult
 
+from .qiskit_basis_gates_target import build_target_with_basis_gates
 from .qiskit_layout_mapper import QiskitLayoutMapper
 from .qiskit_stats_extractor import QiskitStatsExtractor
 from .transpiler import Transpiler
@@ -41,9 +42,18 @@ class QiskitTranspiler(Transpiler):
                 and the mapping of virtual qubits to physical qubits.
 
         """
-        options_dict = options or {}
+        # Copy the options so that the caller's dict is not modified.
+        options_dict = dict(options or {})
         if device is not None:
-            options_dict["backend"] = device
+            basis_gates = options_dict.pop("basis_gates", None)
+            if basis_gates is not None:
+                # Qiskit drops the device's gate errors and durations when it gets
+                # both `backend` and `basis_gates`, so pass a Target built from them.
+                options_dict["target"] = build_target_with_basis_gates(
+                    device.target, basis_gates
+                )
+            else:
+                options_dict["backend"] = device
 
         transpiled_program = qiskit_transpile(program, **options_dict)
 
