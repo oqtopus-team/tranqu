@@ -1,7 +1,8 @@
 from .ouqu_tp_transpiler import OuquTpTranspiler
-from .qiskit_basis_gates_target import (
+from .qiskit_device_target import (
+    InvalidCouplingMapError,
     UnknownBasisGateError,
-    build_target_with_basis_gates,
+    build_target_from_device,
 )
 from .qiskit_transpiler import QiskitTranspiler
 from .tket_transpiler import TketTranspiler
@@ -15,6 +16,7 @@ from .transpiler_manager import (
 
 __all__ = [
     "DefaultTranspilerLibAlreadyRegisteredError",
+    "InvalidCouplingMapError",
     "OuquTpTranspiler",
     "QiskitTranspiler",
     "TketTranspiler",
@@ -23,5 +25,5 @@ __all__ = [
     "TranspilerManager",
     "TranspilerNotFoundError",
     "UnknownBasisGateError",
-    "build_target_with_basis_gates",
+    "build_target_from_device",
 ]

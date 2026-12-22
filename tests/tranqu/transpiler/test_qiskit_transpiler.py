@@ -10,12 +10,21 @@ from qiskit import QuantumCircuit  # type: ignore[import-untyped]
 from qiskit.circuit import Delay
 from qiskit.circuit.library import CXGate, HGate
 from qiskit.providers.fake_provider import GenericBackendV2
-from qiskit.transpiler import InstructionProperties, Target, TranspilerError
+from qiskit.transpiler import (
+    CouplingMap,
+    InstructionProperties,
+    Target,
+    TranspilerError,
+)
 from qiskit_ibm_runtime.fake_provider import FakeSantiagoV2
 
 from tranqu import Tranqu, TranspileResult
 from tranqu.device_converter import OqtopusToQiskitDeviceConverter
-from tranqu.transpiler import UnknownBasisGateError, build_target_with_basis_gates
+from tranqu.transpiler import (
+    InvalidCouplingMapError,
+    UnknownBasisGateError,
+    build_target_from_device,
+)
 
 
 @pytest.fixture
@@ -631,7 +640,9 @@ class TestBasisGatesWithDevice:
     def test_device_properties_are_kept(self):
         device = OqtopusToQiskitDeviceConverter().convert(make_oqtopus_device())
 
-        target = build_target_with_basis_gates(device.target, ["sx", "rz", "cx", "ecr"])
+        target = build_target_from_device(
+            device.target, basis_gates=["sx", "rz", "cx", "ecr"]
+        )
 
         # Gates the device has keep its properties.
         assert target["sx"][0,].duration == pytest.approx(16e-9)
@@ -650,14 +661,14 @@ class TestBasisGatesWithDevice:
     def test_added_two_qubit_gate_is_on_device_couplings(self):
         device = OqtopusToQiskitDeviceConverter().convert(make_oqtopus_device())
 
-        target = build_target_with_basis_gates(device.target, ["cz"])
+        target = build_target_from_device(device.target, basis_gates=["cz"])
 
         assert set(target.qargs_for_operation_name("cz")) == {(0, 1)}
 
     def test_added_one_qubit_gate_is_on_every_qubit(self, tranqu: Tranqu):
         device = OqtopusToQiskitDeviceConverter().convert(make_oqtopus_device())
 
-        target = build_target_with_basis_gates(device.target, ["h", "y", "cx"])
+        target = build_target_from_device(device.target, basis_gates=["h", "y", "cx"])
 
         for name in ["h", "y"]:
             assert set(target.qargs_for_operation_name(name)) == {(0,), (1,), (2,)}
@@ -676,7 +687,7 @@ class TestBasisGatesWithDevice:
     def test_wider_gate_is_added_as_global_instruction(self):
         device = OqtopusToQiskitDeviceConverter().convert(make_oqtopus_device())
 
-        target = build_target_with_basis_gates(device.target, ["ccx"])
+        target = build_target_from_device(device.target, basis_gates=["ccx"])
 
         assert target.qargs_for_operation_name("ccx") is None
 
@@ -701,6 +712,148 @@ class TestBasisGatesWithDevice:
             transpiler_lib="qiskit",
             transpiler_options=options,
             device=make_oqtopus_device(),
+            device_lib="oqtopus",
+        )
+
+        assert options == original
+
+
+def make_oqtopus_line_device() -> dict:
+    """Return a 3-qubit OQTOPUS device with the couplings (0, 1) and (1, 2).
+
+    Returns:
+        dict: The device information.
+    """
+    device = make_oqtopus_device()
+    device["couplings"].append({
+        "control": 1,
+        "target": 2,
+        "fidelity": 0.8,
+        "gate_duration": {"cx": 200},
+    })
+    return device
+
+
+class TestCouplingMapWithDevice:
+    @staticmethod
+    def bell_circuit() -> QuantumCircuit:
+        circuit = QuantumCircuit(2, 2)
+        circuit.h(0)
+        circuit.cx(0, 1)
+        circuit.measure([0, 1], [0, 1])
+        return circuit
+
+    @staticmethod
+    def device_target() -> Target:
+        return (
+            OqtopusToQiskitDeviceConverter().convert(make_oqtopus_line_device()).target
+        )
+
+    def test_output_uses_only_requested_couplings(self, tranqu: Tranqu):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            result = tranqu.transpile(
+                self.bell_circuit(),
+                program_lib="qiskit",
+                transpiler_lib="qiskit",
+                transpiler_options={"coupling_map": [[1, 2]]},
+                device=make_oqtopus_line_device(),
+                device_lib="oqtopus",
+            )
+
+        assert two_qubit_gate_qargs(result) == {(1, 2)}
+        assert set(result.transpiled_program.count_ops()) <= {
+            "x",
+            "sx",
+            "rz",
+            "cx",
+            "measure",
+        }
+
+    def test_device_properties_are_kept(self):
+        target = build_target_from_device(self.device_target(), coupling_map=[[1, 2]])
+
+        assert set(target.qargs_for_operation_name("cx")) == {(1, 2)}
+        assert target["cx"][1, 2].duration == pytest.approx(200e-9)
+        assert target["cx"][1, 2].error == pytest.approx(0.2)
+        # One-qubit gates and non-gate instructions of the device are kept.
+        for name in ["x", "sx", "rz", "measure", "delay"]:
+            assert set(target.qargs_for_operation_name(name)) == {(0,), (1,), (2,)}
+        assert target["sx"][0,].duration == pytest.approx(16e-9)
+        assert target["measure"][0,].error == pytest.approx(0.02)
+        assert "if_else" in target.operation_names
+        assert target.num_qubits == 3
+
+    def test_coupling_not_on_device_warns_and_has_no_properties(self):
+        with pytest.warns(UserWarning, match=r"not on the device: \(1, 0\), \(0, 2\)"):
+            target = build_target_from_device(
+                self.device_target(), coupling_map=[[0, 1], [1, 0], [0, 2]]
+            )
+
+        assert set(target.qargs_for_operation_name("cx")) == {(0, 1), (1, 0), (0, 2)}
+        assert target["cx"][0, 1].duration == pytest.approx(160e-9)
+        assert target["cx"][1, 0] is None
+        assert target["cx"][0, 2] is None
+
+    def test_coupling_map_object_is_accepted(self):
+        target = build_target_from_device(
+            self.device_target(), coupling_map=CouplingMap([[1, 2]])
+        )
+
+        assert set(target.qargs_for_operation_name("cx")) == {(1, 2)}
+
+    def test_with_basis_gates(self, tranqu: Tranqu):
+        target = build_target_from_device(
+            self.device_target(),
+            basis_gates=["sx", "rz", "cx", "ecr"],
+            coupling_map=[[1, 2]],
+        )
+
+        assert set(target.qargs_for_operation_name("cx")) == {(1, 2)}
+        assert target["cx"][1, 2].duration == pytest.approx(200e-9)
+        assert set(target.qargs_for_operation_name("ecr")) == {(1, 2)}
+        assert target["ecr"][1, 2] is None
+        assert "x" not in target.operation_names
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            result = tranqu.transpile(
+                self.bell_circuit(),
+                program_lib="qiskit",
+                transpiler_lib="qiskit",
+                transpiler_options={
+                    "basis_gates": ["sx", "rz", "ecr"],
+                    "coupling_map": [[1, 2]],
+                },
+                device=make_oqtopus_line_device(),
+                device_lib="oqtopus",
+            )
+        assert "ecr" in result.transpiled_program.count_ops()
+        assert two_qubit_gate_qargs(result) == {(1, 2)}
+
+    @pytest.mark.parametrize(
+        "coupling_map",
+        [
+            [[0, 3]],
+            [[-1, 0]],
+            [[1, 1]],
+            [[0, 1, 2]],
+        ],
+    )
+    def test_invalid_coupling_raises_error(self, coupling_map: list[list[int]]):
+        with pytest.raises(InvalidCouplingMapError):
+            build_target_from_device(self.device_target(), coupling_map=coupling_map)
+
+    def test_caller_options_are_not_modified(self, tranqu: Tranqu):
+        options = {"coupling_map": [[1, 2]], "optimization_level": 1}
+        original = copy.deepcopy(options)
+
+        tranqu.transpile(
+            self.bell_circuit(),
+            program_lib="qiskit",
+            transpiler_lib="qiskit",
+            transpiler_options=options,
+            device=make_oqtopus_line_device(),
             device_lib="oqtopus",
         )
 
