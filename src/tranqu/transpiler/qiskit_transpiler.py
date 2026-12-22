@@ -4,7 +4,7 @@ from qiskit.providers.backend import BackendV2  # type: ignore[import-untyped]
 
 from tranqu.transpile_result import TranspileResult
 
-from .qiskit_basis_gates_target import build_target_with_basis_gates
+from .qiskit_device_target import build_target_from_device
 from .qiskit_layout_mapper import QiskitLayoutMapper
 from .qiskit_stats_extractor import QiskitStatsExtractor
 from .transpiler import Transpiler
@@ -46,11 +46,13 @@ class QiskitTranspiler(Transpiler):
         options_dict = dict(options or {})
         if device is not None:
             basis_gates = options_dict.pop("basis_gates", None)
-            if basis_gates is not None:
+            coupling_map = options_dict.pop("coupling_map", None)
+            if basis_gates is not None or coupling_map is not None:
                 # Qiskit drops the device's gate errors and durations when it gets
-                # both `backend` and `basis_gates`, so pass a Target built from them.
-                options_dict["target"] = build_target_with_basis_gates(
-                    device.target, basis_gates
+                # `backend` together with `basis_gates` or `coupling_map`,
+                # so pass a Target built from them instead.
+                options_dict["target"] = build_target_from_device(
+                    device.target, basis_gates=basis_gates, coupling_map=coupling_map
                 )
             else:
                 options_dict["backend"] = device
